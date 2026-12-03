@@ -14,40 +14,53 @@ import (
 var ErrMessageNotTombstoned = errors.New("message is not tombstoned")
 
 type UpsertMessageParams struct {
-	ChatJID         string
-	ChatName        string
-	MsgID           string
-	SenderJID       string
-	SenderName      string
-	Timestamp       time.Time
-	FromMe          bool
-	Text            string
-	DisplayText     string
-	QuotedMsgID     string
-	QuotedSenderJID string
-	Buttons         []Button
-	IsForwarded     bool
-	ForwardingScore uint32
-	ReactionToID    string
-	ReactionEmoji   string
-	MediaType       string
-	MediaCaption    string
-	Filename        string
-	MimeType        string
-	DirectPath      string
-	MediaKey        []byte
-	FileSHA256      []byte
-	FileEncSHA256   []byte
-	FileLength      uint64
-	Edited          bool
-	Revoked         bool
-	DeletedForMe    bool
-	DeletedAt       time.Time
-	DeletionReason  string
+	ArchiveIncoming          bool
+	ArchiveObservedMS        int64
+	ArchiveSettingObservedMS int64
+	ChatJID                  string
+	ChatName                 string
+	MsgID                    string
+	SenderJID                string
+	SenderName               string
+	Timestamp                time.Time
+	FromMe                   bool
+	Text                     string
+	DisplayText              string
+	QuotedMsgID              string
+	QuotedSenderJID          string
+	Buttons                  []Button
+	IsForwarded              bool
+	ForwardingScore          uint32
+	ReactionToID             string
+	ReactionEmoji            string
+	MediaType                string
+	MediaCaption             string
+	Filename                 string
+	MimeType                 string
+	DirectPath               string
+	MediaKey                 []byte
+	FileSHA256               []byte
+	FileEncSHA256            []byte
+	FileLength               uint64
+	Edited                   bool
+	Revoked                  bool
+	DeletedForMe             bool
+	DeletedAt                time.Time
+	DeletionReason           string
 }
 
-func messageSelectColumns(snippet string) string {
-	return fmt.Sprintf(`m.rowid, m.chat_jid, COALESCE(c.name,''), m.msg_id, COALESCE(m.sender_jid,''), COALESCE(m.sender_name,''), m.ts, m.from_me, COALESCE(m.text,''), COALESCE(m.display_text,''), COALESCE(m.quoted_msg_id,''), COALESCE(m.quoted_sender_jid,''), m.is_forwarded, m.forwarding_score, COALESCE(m.reaction_to_id,''), COALESCE(m.reaction_emoji,''), COALESCE(m.media_type,''), COALESCE(m.media_caption,''), COALESCE(m.filename,''), COALESCE(m.mime_type,''), COALESCE(m.direct_path,''), COALESCE(m.local_path,''), COALESCE(m.downloaded_at,0), CASE WHEN s.msg_id IS NULL THEN 0 ELSE 1 END, COALESCE(s.starred_at,0), m.revoked, m.deleted_for_me, COALESCE(m.deleted_at,0), COALESCE(m.deletion_reason,''), COALESCE(m.payload_purged_at,0), m.edited, COALESCE(m.buttons,''), %s`, snippetSQL(snippet))
+func (d *DB) messageSelectColumns(snippet string) string {
+	return fmt.Sprintf(`m.rowid, m.chat_jid, COALESCE(c.name,''), m.msg_id, COALESCE(m.sender_jid,''), COALESCE(m.sender_name,''), m.ts, m.from_me, COALESCE(m.text,''), COALESCE(m.display_text,''), COALESCE(m.quoted_msg_id,''), COALESCE(m.quoted_sender_jid,''), m.is_forwarded, m.forwarding_score, COALESCE(m.reaction_to_id,''), COALESCE(m.reaction_emoji,''), COALESCE(m.media_type,''), COALESCE(m.media_caption,''), COALESCE(m.filename,''), COALESCE(m.mime_type,''), COALESCE(m.direct_path,''), COALESCE(m.local_path,''), COALESCE(m.downloaded_at,0), CASE WHEN s.msg_id IS NULL THEN 0 ELSE 1 END, COALESCE(s.starred_at,0), m.revoked, m.deleted_for_me, COALESCE(m.deleted_at,0), COALESCE(m.deletion_reason,''), COALESCE(m.payload_purged_at,0), m.edited, COALESCE(m.buttons,''), %s, %s`, d.receiptColumns(), snippetSQL(snippet))
+}
+
+// receiptColumns counts, per message, how many recipients have it and how many
+// have read it. A store from before the receipt table answers zero to both.
+func (d *DB) receiptColumns() string {
+	if !d.receiptsEnabled {
+		return "0, 0"
+	}
+	return `(SELECT COUNT(*) FROM message_receipts r WHERE r.chat_jid = m.chat_jid AND r.msg_id = m.msg_id), ` +
+		`(SELECT COUNT(*) FROM message_receipts r WHERE r.chat_jid = m.chat_jid AND r.msg_id = m.msg_id AND r.status IN ('read','played'))`
 }
 
 func snippetSQL(snippet string) string {
@@ -88,15 +101,17 @@ func (d *DB) UpsertMessage(p UpsertMessageParams) error {
 	if p.Edited {
 		editedTS = unix(p.Timestamp)
 	}
-	return d.q.UpsertMessage(storeCtx(), storedb.UpsertMessageParams{
-		ChatJid:         p.ChatJID,
-		ChatName:        nullString(p.ChatName),
-		MsgID:           p.MsgID,
-		SenderJid:       nullString(p.SenderJID),
-		SenderName:      nullString(p.SenderName),
-		Ts:              unix(p.Timestamp),
-		FromMe:          boolToInt64(p.FromMe),
-		Text:            nullString(p.Text),
+	params := storedb.UpsertMessageParams{
+		ChatJid:    p.ChatJID,
+		ChatName:   nullString(p.ChatName),
+		MsgID:      p.MsgID,
+		SenderJid:  nullString(p.SenderJID),
+		SenderName: nullString(p.SenderName),
+		Ts:         unix(p.Timestamp),
+		FromMe:     boolToInt64(p.FromMe),
+		// Raw message content must match the conversation, including surrounding
+		// whitespace. Keep normalization confined to display fields and names.
+		Text:            nullStringIfEmpty(p.Text),
 		DisplayText:     nullString(p.DisplayText),
 		QuotedMsgID:     nullString(p.QuotedMsgID),
 		QuotedSenderJid: nullString(p.QuotedSenderJID),
@@ -105,7 +120,7 @@ func (d *DB) UpsertMessage(p UpsertMessageParams) error {
 		ReactionToID:    nullString(p.ReactionToID),
 		ReactionEmoji:   nullString(p.ReactionEmoji),
 		MediaType:       nullString(p.MediaType),
-		MediaCaption:    nullString(p.MediaCaption),
+		MediaCaption:    nullStringIfEmpty(p.MediaCaption),
 		Filename:        nullString(p.Filename),
 		MimeType:        nullString(p.MimeType),
 		DirectPath:      nullString(p.DirectPath),
@@ -122,7 +137,24 @@ func (d *DB) UpsertMessage(p UpsertMessageParams) error {
 		Buttons:         buttonsJSON,
 		ChatJid_2:       strings.TrimSpace(p.ChatJID),
 		MsgID_2:         strings.TrimSpace(p.MsgID),
-	})
+	}
+	if !p.ArchiveIncoming {
+		return d.q.UpsertMessage(storeCtx(), params)
+	}
+	tx, err := d.sql.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// Decide and write under the writer lock before reading message state.
+	// A deferred read-then-write transaction can fail with SQLITE_BUSY_SNAPSHOT.
+	if err := recordChatArchiveIncoming(tx, p.ChatJID, p.MsgID, p.Timestamp, p.ArchiveObservedMS, p.ArchiveSettingObservedMS, false); err != nil {
+		return err
+	}
+	if err := d.q.WithTx(tx).UpsertMessage(storeCtx(), params); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (d *DB) MarkMessageRevoked(chatJID, msgID string) error {
@@ -251,7 +283,8 @@ func (d *DB) MessageLocalMediaPaths(chatJID, msgID string) ([]string, error) {
 
 func (d *DB) UpdateMessageText(chatJID, msgID, text string) error {
 	n, err := d.q.UpdateMessageText(storeCtx(), storedb.UpdateMessageTextParams{
-		Text:        nullString(text),
+		// Explicit edits need the same raw-content preservation as sync upserts.
+		Text:        nullStringIfEmpty(text),
 		DisplayText: nullString(text),
 		ChatJid:     strings.TrimSpace(chatJID),
 		MsgID:       strings.TrimSpace(msgID),
@@ -353,6 +386,7 @@ func (d *DB) PurgeMessage(chatJID, msgID string) error {
 }
 
 type ListMessagesParams struct {
+	key       *messagePageKey
 	ChatJID   string
 	ChatJIDs  []string
 	SenderJID string
@@ -399,7 +433,7 @@ func (d *DB) ListMessages(p ListMessagesParams) ([]Message, error) {
 	if p.Asc {
 		order = " ORDER BY m.ts ASC, m.rowid ASC"
 	}
-	query := `SELECT ` + messageSelectColumns("") + from
+	query := `SELECT ` + d.messageSelectColumns("") + from
 	var args []any
 	if chats := uniqueNonEmptyStrings(append([]string{p.ChatJID}, p.ChatJIDs...)); len(chats) > 1 {
 		// One chat under several JIDs (a phone number and its LID): take each
@@ -429,6 +463,14 @@ func (d *DB) ListMessages(p ListMessagesParams) ([]Message, error) {
 func (p ListMessagesParams) messageFilter() (string, []any) {
 	var filter string
 	var args []any
+	if p.key != nil {
+		op := "<"
+		if p.Asc {
+			op = ">"
+		}
+		filter += " AND (m.ts" + op + "? OR (m.ts=? AND m.rowid" + op + "?))"
+		args = append(args, p.key.ts, p.key.ts, p.key.row)
+	}
 	if p.After != nil {
 		filter += " AND m.ts > ?"
 		args = append(args, unix(*p.After))
@@ -600,12 +642,15 @@ func (d *DB) MessageContext(chatJID, msgID string, before, after int) ([]Message
 }
 
 func (d *DB) scanMessages(query string, args ...any) ([]Message, error) {
-	rows, err := d.sql.Query(query, args...)
+	return scanMessagesFrom(d.readQuery(), false, query, args...)
+}
+
+func scanMessagesFrom(db queryRows, ranked bool, query string, args ...any) ([]Message, error) {
+	rows, err := db.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-
 	var out []Message
 	for rows.Next() {
 		var m Message
@@ -623,7 +668,11 @@ func (d *DB) scanMessages(query string, args ...any) ([]Message, error) {
 		var payloadPurgedAt int64
 		var buttonsJSON string
 		var edited int
-		if err := rows.Scan(&m.rowID, &m.ChatJID, &m.ChatName, &m.MsgID, &m.SenderJID, &m.SenderName, &ts, &fromMe, &m.Text, &m.DisplayText, &m.QuotedMsgID, &m.QuotedSenderJID, &forwarded, &forwardingScore, &m.ReactionToID, &m.ReactionEmoji, &m.MediaType, &m.MediaCaption, &m.Filename, &m.MimeType, &m.DirectPath, &m.LocalPath, &downloadedAt, &starred, &starredAt, &revoked, &deletedForMe, &deletedAt, &deletionReason, &payloadPurgedAt, &edited, &buttonsJSON, &m.Snippet); err != nil {
+		dest := []any{&m.rowID, &m.ChatJID, &m.ChatName, &m.MsgID, &m.SenderJID, &m.SenderName, &ts, &fromMe, &m.Text, &m.DisplayText, &m.QuotedMsgID, &m.QuotedSenderJID, &forwarded, &forwardingScore, &m.ReactionToID, &m.ReactionEmoji, &m.MediaType, &m.MediaCaption, &m.Filename, &m.MimeType, &m.DirectPath, &m.LocalPath, &downloadedAt, &starred, &starredAt, &revoked, &deletedForMe, &deletedAt, &deletionReason, &payloadPurgedAt, &edited, &buttonsJSON, &m.DeliveredTo, &m.ReadBy, &m.Snippet}
+		if ranked {
+			dest = append(dest, &m.rank)
+		}
+		if err := rows.Scan(dest...); err != nil {
 			return nil, err
 		}
 		m.Timestamp = fromUnix(ts)

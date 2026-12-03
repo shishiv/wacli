@@ -14,6 +14,7 @@ import (
 	"github.com/openclaw/wacli/internal/store"
 	"github.com/openclaw/wacli/internal/wa"
 	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/appstate"
 	waProto "go.mau.fi/whatsmeow/binary/proto"
 	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waE2E"
@@ -81,11 +82,13 @@ type WAClient interface {
 	Upload(ctx context.Context, data []byte, mediaType whatsmeow.MediaType) (whatsmeow.UploadResponse, error)
 	UploadNewsletter(ctx context.Context, data []byte, mediaType whatsmeow.MediaType) (whatsmeow.UploadResponse, error)
 	DownloadMediaToFile(ctx context.Context, directPath string, encFileHash, fileHash, mediaKey []byte, fileLength uint64, mediaType, mmsType string, targetPath string) (int64, error)
+	DownloadRetriedMediaToFile(ctx context.Context, directPath string, fileHash, mediaKey []byte, fileLength uint64, mediaType, targetPath string) (int64, error)
 	SendMediaRetryReceipt(ctx context.Context, info *types.MessageInfo, mediaKey []byte) error
 	MarkRead(ctx context.Context, ids []types.MessageID, timestamp time.Time, chat, sender types.JID, addressing types.AddressingMode) (types.ReceiptType, error)
 
 	SendChatPresence(ctx context.Context, jid types.JID, state types.ChatPresence, media types.ChatPresenceMedia) error
 	SendPresence(ctx context.Context, presence types.Presence) error
+	SubscribePresence(ctx context.Context, jid types.JID) error
 	ParseWebMessage(chatJID types.JID, webMsg *waWeb.WebMessageInfo) (*events.Message, error)
 	DecryptReaction(ctx context.Context, reaction *events.Message) (*waProto.ReactionMessage, error)
 	SetManualHistorySyncDownload(enabled bool)
@@ -95,6 +98,8 @@ type WAClient interface {
 	FetchAppState(ctx context.Context, name string, fullSync, onlyIfNotSynced bool) error
 	FetchAppStateEvents(ctx context.Context, name string, fullSync, onlyIfNotSynced bool) ([]any, error)
 	RequestAppStateRecovery(ctx context.Context, name string) (types.MessageID, error)
+	HasLocalAppState(ctx context.Context, name string) (bool, error)
+	ContactJournal() *wa.ContactStoreJournal
 	Logout(ctx context.Context) error
 	LinkedJID() string
 	LinkedLID() string
@@ -103,6 +108,7 @@ type WAClient interface {
 	GetProfilePictureInfo(ctx context.Context, jid types.JID, preview bool, existingID string) (*types.ProfilePictureInfo, error)
 	SetStatusMessage(ctx context.Context, msg string) error
 	SetProfileName(ctx context.Context, name string) error
+	SendAppStatePatch(ctx context.Context, patch appstate.PatchInfo, beforeApply func()) ([]any, error)
 	GetBusinessProfile(ctx context.Context, jid types.JID) (*types.BusinessProfile, error)
 }
 
@@ -128,16 +134,38 @@ type App struct {
 	status                  *syncStatus
 	chatStateSync           chan struct{}
 	appStatePersist         appStatePersistenceSequencer
+	archiveObservationMu    sync.Mutex
+	archiveObserved         map[string]int64
+	archiveSettingObserved  *events.UnarchiveChatsSetting
 	appStateRecoveryWorkers sync.WaitGroup
 	appStateRecoveryMu      sync.Mutex
 	appStateRecoveryClosing bool
-	manualFetchMu           sync.Mutex
-	manualFetches           map[string]int
-	heartbeatLast           atomic.Int64
-	groupInfo               groupInfoCache
-	mockActive              bool
-	webhookEnqueuerMu       sync.Mutex
-	webhookEnqueuer         func(syncWebhookEvent)
+	// Background continuations of recovery attempts the primary answered late,
+	// at most one per collection. Guarded by appStateRecoveryMu.
+	lateRecoveries   map[string]*lateAppStateRecovery
+	lateRecoveryStop chan struct{}
+	manualFetchMu    sync.Mutex
+	manualFetches    map[string]int
+	// contactDrainMu serializes drains of the contact store journal from
+	// snapshot to acknowledgement, and guards contactDebts: the write-ahead
+	// intents of this process's contact saves, each settled by the first
+	// drain that mirrors the journal through the writes of its send.
+	contactDrainMu sync.Mutex
+	contactDebts   []contactDebt
+	// Degraded app-state mode: collections whose last full sync is known not
+	// to verify (mirrored durably in wacli.db and rehydrated once per
+	// process), and the time of the last background recovery request per
+	// collection. Guarded by appStateDegradedMu.
+	appStateDegradedMu        sync.Mutex
+	appStateFullSyncLoaded    bool
+	appStateFullSyncBroken    map[string]bool
+	appStateRecoveryRequested map[string]time.Time
+	heartbeatLast             atomic.Int64
+	groupInfo                 groupInfoCache
+	presenceWatch             presenceWatch
+	mockActive                bool
+	webhookEnqueuerMu         sync.Mutex
+	webhookEnqueuer           func(syncWebhookEvent)
 }
 
 func New(opts Options) (*App, error) {
@@ -198,6 +226,10 @@ func (a *App) OpenWA() error {
 func (a *App) Close() {
 	a.appStateRecoveryMu.Lock()
 	a.appStateRecoveryClosing = true
+	if a.lateRecoveryStop != nil {
+		close(a.lateRecoveryStop)
+		a.lateRecoveryStop = nil
+	}
 	a.appStateRecoveryMu.Unlock()
 	a.waMu.Lock()
 	waClient := a.wa
@@ -350,7 +382,7 @@ func (a *App) InjectParsedMessage(ctx context.Context, pm wa.ParsedMessage) erro
 	if a == nil {
 		return errors.New("app is nil")
 	}
-	if err := a.storeParsedMessageForSync(ctx, pm); err != nil {
+	if err := a.storeParsedMessageForSync(ctx, pm, messageStoreOptions{}); err != nil {
 		return err
 	}
 	if a.shouldIncrementLiveUnread(ctx, pm) {

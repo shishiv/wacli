@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -118,7 +119,7 @@ func newSyncCmd(flags *rootFlags) *cobra.Command {
 						}
 						_ = a.Events().Emit("ready", map[string]any{
 							"jid":    linkedJID,
-							"socket": sendDelegateSocketPath(a.StoreDir()),
+							"socket": filepath.Join(a.StoreDir(), ".send.sock"),
 						})
 					}
 					return nil

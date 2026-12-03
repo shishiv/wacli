@@ -17,9 +17,11 @@ func newContactsCmd(flags *rootFlags) *cobra.Command {
 	}
 	cmd.AddCommand(newContactsSearchCmd(flags))
 	cmd.AddCommand(newContactsShowCmd(flags))
+	cmd.AddCommand(newContactsResolveCmd(flags))
 	cmd.AddCommand(newContactsCheckCmd(flags))
 	cmd.AddCommand(newContactsRefreshCmd(flags))
 	cmd.AddCommand(newContactsImportSystemCmd(flags))
+	cmd.AddCommand(newContactsSaveCmd(flags))
 	cmd.AddCommand(newContactsAliasCmd(flags))
 	cmd.AddCommand(newContactsTagsCmd(flags))
 	return cmd

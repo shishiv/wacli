@@ -14,9 +14,10 @@ import (
 )
 
 type chatStateOptions struct {
-	chat     string
-	pick     int
-	receipts bool
+	chat             string
+	pick             int
+	receipts         bool
+	throughMessageID string
 }
 
 func newChatsArchiveCmd(flags *rootFlags, archive bool) *cobra.Command {
@@ -29,7 +30,7 @@ func newChatsArchiveCmd(flags *rootFlags, archive bool) *cobra.Command {
 		Use:   use,
 		Short: short,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runChatState(flags, opts, use, nil, func(ctx context.Context, a chatStateApp, jid types.JID) error {
+			return runChatState(flags, opts, use, chatStateDelegateRequest(use, 0), func(ctx context.Context, a chatStateApp, jid types.JID) error {
 				return a.ArchiveChat(ctx, jid, archive)
 			})
 		},
@@ -48,7 +49,7 @@ func newChatsPinCmd(flags *rootFlags, pin bool) *cobra.Command {
 		Use:   use,
 		Short: short,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runChatState(flags, opts, use, nil, func(ctx context.Context, a chatStateApp, jid types.JID) error {
+			return runChatState(flags, opts, use, chatStateDelegateRequest(use, 0), func(ctx context.Context, a chatStateApp, jid types.JID) error {
 				return a.PinChat(ctx, jid, pin)
 			})
 		},
@@ -64,7 +65,7 @@ func newChatsMuteCmd(flags *rootFlags) *cobra.Command {
 		Use:   "mute",
 		Short: "Mute a chat",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runChatState(flags, opts, "mute", nil, func(ctx context.Context, a chatStateApp, jid types.JID) error {
+			return runChatState(flags, opts, "mute", chatStateDelegateRequest("mute", duration), func(ctx context.Context, a chatStateApp, jid types.JID) error {
 				return a.MuteChat(ctx, jid, true, duration)
 			})
 		},
@@ -80,7 +81,7 @@ func newChatsUnmuteCmd(flags *rootFlags) *cobra.Command {
 		Use:   "unmute",
 		Short: "Unmute a chat",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runChatState(flags, opts, "unmute", nil, func(ctx context.Context, a chatStateApp, jid types.JID) error {
+			return runChatState(flags, opts, "unmute", chatStateDelegateRequest("unmute", 0), func(ctx context.Context, a chatStateApp, jid types.JID) error {
 				return a.MuteChat(ctx, jid, false, 0)
 			})
 		},
@@ -99,13 +100,21 @@ func newChatsMarkReadCmd(flags *rootFlags, read bool) *cobra.Command {
 		Use:   use,
 		Short: short,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runChatState(flags, opts, use, &read, func(ctx context.Context, a chatStateApp, jid types.JID) error {
+			if cmd.Flags().Changed("through-message-id") && (strings.TrimSpace(opts.throughMessageID) == "" || opts.throughMessageID != strings.TrimSpace(opts.throughMessageID)) {
+				return fmt.Errorf("--through-message-id requires an exact nonempty message ID")
+			}
+			delegate := sendDelegateRequest{Kind: markReadDelegateKind(opts.receipts, opts.throughMessageID), Read: &read, Receipts: opts.receipts, ThroughMessageID: opts.throughMessageID}
+			return runChatState(flags, opts, use, delegate, func(ctx context.Context, a chatStateApp, jid types.JID) error {
+				if opts.throughMessageID != "" {
+					return a.MarkChatReadThrough(ctx, jid, opts.throughMessageID)
+				}
 				return a.MarkChatRead(ctx, jid, read)
 			})
 		},
 	}
 	addChatStateFlags(cmd, &opts)
 	if read {
+		cmd.Flags().StringVar(&opts.throughMessageID, "through-message-id", "", "mark read only through this exact stored inbound message ID")
 		cmd.Flags().BoolVar(&opts.receipts, "receipts", false, "send read receipts for up to 100 unread messages without waiting for app-state recovery; follows your read-receipt privacy setting")
 	}
 	return cmd
@@ -116,7 +125,9 @@ type chatStateApp interface {
 	PinChat(context.Context, types.JID, bool) error
 	MuteChat(context.Context, types.JID, bool, time.Duration) error
 	MarkChatRead(context.Context, types.JID, bool) error
+	MarkChatReadThrough(context.Context, types.JID, string) error
 	MarkChatReadWithReceipts(context.Context, types.JID) (int, types.ReceiptType, error)
+	MarkChatReadWithReceiptsThrough(context.Context, types.JID, string) (int, types.ReceiptType, error)
 }
 
 // Receipt dispatch does not prove that a sender received a notification.
@@ -136,14 +147,36 @@ func (r chatStateReceipts) senderNotified() *bool {
 const (
 	markReadKind         = "mark_read"
 	markReadReceiptsKind = "mark_read_receipts"
+	markReadThroughKind  = "mark_read_through"
+	chatStateKind        = "chat_state"
 )
 
+func chatStateDelegateRequest(action string, muteDuration time.Duration) sendDelegateRequest {
+	return sendDelegateRequest{
+		Kind:            chatStateKind,
+		ChatStateAction: action,
+		MuteDurationMS:  durationMillis(muteDuration),
+	}
+}
+
 // A separate kind makes old daemons reject receipts instead of ignoring a flag.
-func markReadDelegateKind(receipts bool) string {
+func markReadDelegateKind(receipts bool, throughID string) string {
+	// Older owners must reject the whole bounded operation, including receipts,
+	// rather than ignore a new JSON field and acknowledge newer messages.
+	if throughID != "" {
+		return markReadThroughKind
+	}
 	if receipts {
 		return markReadReceiptsKind
 	}
 	return markReadKind
+}
+
+func explainReadBoundaryDelegateError(err error) error {
+	if err == nil || !strings.Contains(err.Error(), "unsupported send kind") || !strings.Contains(err.Error(), markReadThroughKind) {
+		return err
+	}
+	return fmt.Errorf("the running sync process does not support --through-message-id and left the chat unread; restart `wacli sync` after upgrading, then run this again: %w", err)
 }
 
 // explainReceiptsDelegateError turns that rejection into the action to take.
@@ -154,7 +187,14 @@ func explainReceiptsDelegateError(err error, requested bool) error {
 	return fmt.Errorf("the running sync process does not support --receipts and left the chat unread; restart `wacli sync` after upgrading, then run this again: %w", err)
 }
 
-func runChatState(flags *rootFlags, opts chatStateOptions, action string, delegateRead *bool, run func(context.Context, chatStateApp, types.JID) error) error {
+func explainChatStateDelegateError(err error, action string) error {
+	if err == nil || !strings.Contains(err.Error(), "unsupported send kind") || !strings.Contains(err.Error(), chatStateKind) {
+		return err
+	}
+	return fmt.Errorf("the running sync process does not support delegated chats %s; restart `wacli sync` after upgrading, then run this again: %w", action, err)
+}
+
+func runChatState(flags *rootFlags, opts chatStateOptions, action string, delegate sendDelegateRequest, run func(context.Context, chatStateApp, types.JID) error) error {
 	if strings.TrimSpace(opts.chat) == "" {
 		return fmt.Errorf("--chat is required")
 	}
@@ -167,24 +207,24 @@ func runChatState(flags *rootFlags, opts chatStateOptions, action string, delega
 
 	a, lk, err := newApp(ctx, flags, true, false)
 	if err != nil {
-		if delegateRead != nil {
-			resp, delegated, delegateErr := tryDelegateSend(ctx, flags, err, sendDelegateRequest{
-				Kind:     markReadDelegateKind(opts.receipts),
-				To:       opts.chat,
-				Pick:     opts.pick,
-				Read:     delegateRead,
-				Receipts: opts.receipts,
-			})
-			if delegated {
-				if delegateErr != nil {
-					return explainReceiptsDelegateError(delegateErr, opts.receipts)
+		delegate.To = opts.chat
+		delegate.Pick = opts.pick
+		resp, delegated, delegateErr := tryDelegateSend(ctx, flags, err, delegate)
+		if delegated {
+			if delegateErr != nil {
+				if delegate.Kind == markReadThroughKind {
+					return explainReadBoundaryDelegateError(delegateErr)
 				}
-				receipts, err := delegatedReceipts(resp, opts.receipts)
-				if err != nil {
-					return err
+				if delegate.Kind == chatStateKind {
+					return explainChatStateDelegateError(delegateErr, action)
 				}
-				return writeChatStateResult(flags, action, resp.Chat, receipts)
+				return explainReceiptsDelegateError(delegateErr, opts.receipts)
 			}
+			receipts, err := delegatedReceipts(resp, opts.receipts)
+			if err != nil {
+				return err
+			}
+			return writeChatStateResult(flags, action, resp.Chat, receipts)
 		}
 		return err
 	}
@@ -214,7 +254,7 @@ func runChatState(flags *rootFlags, opts chatStateOptions, action string, delega
 	// Receipt mode owns its local read boundary and bypasses app-state recovery.
 	var receipts *chatStateReceipts
 	if opts.receipts {
-		n, kind, err := a.MarkChatReadWithReceipts(ctx, jid)
+		n, kind, err := markReadReceipts(ctx, a, jid, opts.throughMessageID)
 		if err != nil {
 			return err
 		}
@@ -223,6 +263,18 @@ func runChatState(flags *rootFlags, opts chatStateOptions, action string, delega
 		return err
 	}
 	return writeChatStateResult(flags, action, jid.String(), receipts)
+}
+
+// Both direct and delegated receipt execution share this dispatch, so adding a
+// cutoff cannot accidentally retain the unbounded receipt path in either mode.
+func markReadReceipts(ctx context.Context, a interface {
+	MarkChatReadWithReceipts(context.Context, types.JID) (int, types.ReceiptType, error)
+	MarkChatReadWithReceiptsThrough(context.Context, types.JID, string) (int, types.ReceiptType, error)
+}, jid types.JID, throughID string) (int, types.ReceiptType, error) {
+	if throughID != "" {
+		return a.MarkChatReadWithReceiptsThrough(ctx, jid, throughID)
+	}
+	return a.MarkChatReadWithReceipts(ctx, jid)
 }
 
 // writeChatStateResult prints a state command's result. receipts is set only
@@ -236,6 +288,9 @@ func writeChatStateResult(flags *rootFlags, action, chat string, receipts *chatS
 		}
 		if receipts != nil {
 			result["receipts"] = receipts.count
+			if receipts.count == 0 {
+				result["local_only"] = true
+			}
 			if receipts.kind != "" {
 				result["receipt"] = receipts.kind
 				result["sender_notified"] = receipts.senderNotified()
@@ -248,7 +303,9 @@ func writeChatStateResult(flags *rootFlags, action, chat string, receipts *chatS
 		return nil
 	}
 	note := ""
-	if receipts.kind == string(types.ReceiptTypeReadSelf) {
+	if receipts.count == 0 {
+		note = ", local state only; no messages acknowledged"
+	} else if receipts.kind == string(types.ReceiptTypeReadSelf) {
 		note = fmt.Sprintf(", sent as %s: your read-receipt privacy setting keeps them from the sender", receipts.kind)
 	} else if receipts.count > 0 {
 		note = ", sender notification unknown; WhatsApp applies your privacy setting"
