@@ -129,6 +129,31 @@ func TestSyncCopiesSessionLIDMapIntoStore(t *testing.T) {
 	}
 }
 
+func TestSyncCopiesPairsLearnedWhileConnected(t *testing.T) {
+	a := newTestApp(t)
+	a.wa = newFakeWA()
+	sessionPath := filepath.Join(a.opts.StoreDir, "session.db")
+	writeSessionLIDTables(t, sessionPath, nil, nil)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if _, err := a.Sync(ctx, SyncOptions{
+		Mode: SyncModeFollow,
+		AfterConnect: func(context.Context) error {
+			// whatsmeow learns a pair after the start-of-sync copy.
+			writeSessionLIDTables(t, sessionPath, [][2]string{{"100000000000001", "15550000001"}}, nil)
+			cancel()
+			return nil
+		},
+	}); err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+	want := map[string]string{"100000000000001@lid": "15550000001@s.whatsapp.net"}
+	if got := readLIDPhoneMap(t, a.opts.StoreDir); !reflect.DeepEqual(got, want) {
+		t.Fatalf("lid_phone_map after a stopped follow = %v, want %v", got, want)
+	}
+}
+
 func TestSyncWithoutSessionStoreLeavesLIDMapEmpty(t *testing.T) {
 	a := newTestApp(t)
 	a.wa = newFakeWA()
