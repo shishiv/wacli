@@ -20,7 +20,7 @@ func (a *App) refreshContacts(ctx context.Context) error {
 		jid = canonicalJID(jid)
 		_ = a.db.UpsertContact(
 			jid.String(),
-			jid.User,
+			wa.ContactPhone(jid),
 			info.PushName,
 			info.FullName,
 			info.FirstName,

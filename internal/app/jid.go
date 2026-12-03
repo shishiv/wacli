@@ -6,8 +6,10 @@ import (
 	"go.mau.fi/whatsmeow/types"
 )
 
+// canonicalJID names a person or chat, not one of their devices: a phone or
+// LID JID loses its device suffix.
 func canonicalJID(jid types.JID) types.JID {
-	if jid.Server == types.DefaultUserServer {
+	if jid.Server == types.DefaultUserServer || jid.Server == types.HiddenUserServer {
 		return jid.ToNonAD()
 	}
 	return jid

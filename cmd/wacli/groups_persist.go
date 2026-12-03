@@ -8,7 +8,7 @@ import (
 )
 
 func canonicalCLIJID(jid types.JID) types.JID {
-	if jid.Server == types.DefaultUserServer {
+	if jid.Server == types.DefaultUserServer || jid.Server == types.HiddenUserServer {
 		return jid.ToNonAD()
 	}
 	return jid

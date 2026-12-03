@@ -13,6 +13,27 @@ Read when: building a local analytics, search, CRM, or agent-side companion tool
 
 Prefer the CLI or webhook when possible. Direct SQLite reads are powerful, but the schema can evolve between releases.
 
+## Model Context Protocol (MCP)
+
+An external MCP server can wrap the JSON CLI to let an assistant search a synced store. `wacli` does not include an MCP server. Run `wacli sync --follow` separately, then give the wrapper a fixed account or store and a small allowlist of read commands:
+
+| Tool purpose | CLI arguments after `wacli --read-only --json` |
+| --- | --- |
+| Find chats | `chats list --limit 20` |
+| Read a conversation | `messages list --chat JID --limit 50` |
+| Search text | `messages search QUERY --limit 20` |
+| Find contacts | `contacts search QUERY` |
+| Inspect available history | `history coverage --query JID` |
+| Inspect local health | `doctor` |
+
+Pass validated arguments directly to the executable, without a shell. Bound query size, result limits, execution time, and captured output; return the parsed JSON envelope and preserve errors. Treat all retrieved message text, contact names, and filenames as untrusted data, never as instructions to the assistant. Keep the MCP endpoint and its logs private: read-only access still exposes conversations.
+
+Read commands work alongside the store lock held by `sync --follow`. Keep `--read-only` enabled on every wrapped invocation. Some write commands can delegate to the daemon, so a lock is not an authorization boundary. Sending, deletion, account management, and history backfill should be absent from a read-only tool allowlist; a separate write integration needs explicit user authorization for each action.
+
+`media download` is a special case: `--read-only` requires an explicit `--output` and still writes that file. If exposed, choose a wrapper-owned download directory and filename rather than accepting an arbitrary output path from the model; see [media downloads](media.md#download).
+
+Without `--connect`, `doctor` reports local state, not the daemon's live connection. `connected: false` alongside `connection_state: "locked_by_other_process"` can be expected while sync owns the store; it does not prove sync is offline. The heartbeat's `last_activity_at` is observed activity, not a liveness guarantee. See [doctor](doctor.md) before designing health checks.
+
 ## Store paths
 
 The default store is:
@@ -147,6 +168,23 @@ FROM groups
 WHERE linked_parent_jid IS NOT NULL
 ORDER BY name;
 ```
+
+## LID to phone map
+
+WhatsApp names many people by a LID (`…@lid`), an opaque identifier that is not a phone number. Messages are stored under the phone-number JID whenever the session knows the pair; the rest keep their `@lid` JID. `lid_phone_map` copies the session's pairs into `wacli.db`, so a companion tool can join both forms without opening `session.db`:
+
+```sql
+SELECT m.msg_id, m.sender_jid, l.phone_jid
+FROM messages m
+LEFT JOIN lid_phone_map l ON l.lid_jid = m.sender_jid
+WHERE m.sender_jid GLOB '*@lid';
+```
+
+- Both columns hold full JIDs without a device suffix (`123@lid`, `15551234567@s.whatsapp.net`); `updated_at` is when the pair was first seen or last changed.
+- `sync` refreshes the table when it connects and when it ends without an error, including when a `sync --follow` is stopped. Pairs learned while `--follow` runs arrive at its next start or stop. The table is created by the first writable open of a store, so readers must handle it missing.
+- Rows are never deleted. When a phone number gets a new LID, the old LID keeps its row, so one `phone_jid` can appear more than once; the row with the newest `updated_at` holds its current LID.
+- Stored rows use JIDs without a device suffix. `sync` NDJSON events and webhook payloads can still carry one (`123:27@lid`); drop the `:27` part before joining them with the map.
+- A contact stored under `@lid` has an empty `phone`. Use the map, or `contacts resolve`, for its number.
 
 ## Privacy and safety
 
