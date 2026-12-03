@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Contacts: store `@lid` contacts and senders without the device suffix and without LID digits in `phone`, repair rows written by older versions, and copy the session's LID-to-phone pairs into the `lid_phone_map` table of `wacli.db` on every sync.
+
 - Messages: add `messages wait` to block until matching messages are stored, anchored by `--after-id` (local arrival order) or `--after` (inclusive second), and match `messages list --sender` against a sender's phone and LID forms.
 
 - Contacts: report a contact's session-known `lid` in `contacts show`.

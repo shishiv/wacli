@@ -511,6 +511,9 @@ func (d *DB) ensureCurrentSchema() error {
 	if err := migrateChatAutoUnarchive(d); err != nil {
 		return fmt.Errorf("ensure chat auto-unarchive state: %w", err)
 	}
+	if err := ensureLIDPhoneMap(d); err != nil {
+		return fmt.Errorf("ensure lid phone map: %w", err)
+	}
 	return nil
 }
 

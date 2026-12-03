@@ -46,7 +46,7 @@ func messageChatJIDFilter(ctx context.Context, a *app.App, chat string) ([]strin
 }
 
 func canonicalMessageFilterJID(jid types.JID) types.JID {
-	if jid.Server == types.DefaultUserServer {
+	if jid.Server == types.DefaultUserServer || jid.Server == types.HiddenUserServer {
 		return jid.ToNonAD()
 	}
 	return jid

@@ -169,6 +169,22 @@ WHERE linked_parent_jid IS NOT NULL
 ORDER BY name;
 ```
 
+## LID to phone map
+
+WhatsApp names many people by a LID (`…@lid`), an opaque identifier that is not a phone number. Messages are stored under the phone-number JID whenever the session knows the pair; the rest keep their `@lid` JID. `lid_phone_map` copies the session's pairs into `wacli.db`, so a companion tool can join both forms without opening `session.db`:
+
+```sql
+SELECT m.msg_id, m.sender_jid, l.phone_jid
+FROM messages m
+LEFT JOIN lid_phone_map l ON l.lid_jid = m.sender_jid
+WHERE m.sender_jid GLOB '*@lid';
+```
+
+- Both columns hold full JIDs without a device suffix (`123@lid`, `15551234567@s.whatsapp.net`); `updated_at` is when the pair was first seen or last changed.
+- `sync` refreshes the table when it connects and when it finishes, including when a `sync --follow` is stopped. Pairs learned while `--follow` runs arrive at its next start or stop. The table is created by the first writable open of a store, so readers must handle it missing.
+- Rows are never deleted. When a phone number gets a new LID, the old LID keeps its row, so one `phone_jid` can appear more than once; the newest `updated_at` is its current LID.
+- A contact stored under `@lid` has an empty `phone`. Use the map, or `contacts resolve`, for its number.
+
 ## Privacy and safety
 
 - Store derived data in your own database, not in `wacli.db`.

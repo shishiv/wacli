@@ -13,6 +13,9 @@ func (a *App) migrateHistoricalLIDs(ctx context.Context) error {
 	if a == nil || a.db == nil || a.wa == nil {
 		return nil
 	}
+	if err := a.db.RepairLIDContacts(); err != nil {
+		return fmt.Errorf("repair LID contacts: %w", err)
+	}
 	lids, err := a.db.HistoricalLIDJIDs()
 	if err != nil {
 		return fmt.Errorf("load historical LID rows: %w", err)
@@ -29,11 +32,21 @@ func (a *App) migrateHistoricalLIDs(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if pn.IsEmpty() || pn.Server != types.DefaultUserServer {
+		// A known phone number wins; otherwise a device-suffixed LID still
+		// folds into the device-free LID that new rows use.
+		var target string
+		switch {
+		case !pn.IsEmpty() && pn.Server == types.DefaultUserServer:
+			target = canonicalJIDString(pn)
+		case lid.Device != 0:
+			target = canonicalJIDString(lid)
+		default:
 			continue
 		}
-		pnJID := canonicalJIDString(pn)
-		pendingMedia, err := a.db.LIDMigrationPurgedMedia(raw, pnJID)
+		if target == raw {
+			continue
+		}
+		pendingMedia, err := a.db.LIDMigrationPurgedMedia(raw, target)
 		if err != nil {
 			return fmt.Errorf("load purged alias media for historical LID %s: %w", raw, err)
 		}
@@ -53,7 +66,7 @@ func (a *App) migrateHistoricalLIDs(ctx context.Context) error {
 			}
 			start = end
 		}
-		if err := a.db.MigrateLIDToPN(raw, pnJID); err != nil {
+		if err := a.db.MigrateLIDToPN(raw, target); err != nil {
 			return fmt.Errorf("migrate historical LID %s: %w", raw, err)
 		}
 	}

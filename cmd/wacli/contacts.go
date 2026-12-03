@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/openclaw/wacli/internal/out"
+	"github.com/openclaw/wacli/internal/wa"
 	"github.com/spf13/cobra"
 )
 
@@ -162,7 +163,7 @@ func newContactsRefreshCmd(flags *rootFlags) *cobra.Command {
 				jid = canonicalCLIJID(jid)
 				if err := a.DB().UpsertContact(
 					jid.String(),
-					jid.User,
+					wa.ContactPhone(jid),
 					info.PushName,
 					info.FullName,
 					info.FirstName,

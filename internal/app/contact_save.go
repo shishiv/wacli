@@ -187,12 +187,8 @@ func (a *App) drainContactJournal(ctx context.Context) (covered uint64, err erro
 			if contact.Server != types.DefaultUserServer && contact.Server != types.HiddenUserServer {
 				continue
 			}
-			phone := ""
-			if contact.Server == types.DefaultUserServer {
-				phone = contact.User
-			}
 			names = append(names, store.ContactActionName{
-				JID: contact.String(), Phone: phone,
+				JID: contact.String(), Phone: wa.ContactPhone(contact),
 				FullName: strings.TrimSpace(write.FullName), FirstName: strings.TrimSpace(write.FirstName),
 			})
 		}

@@ -22,6 +22,16 @@ func ParseUserOrJID(s string) (types.JID, error) {
 	return types.JID{User: phone, Server: types.DefaultUserServer}, nil
 }
 
+// ContactPhone is the phone number a contact JID carries: the user part of a
+// phone-number JID. A LID's user part is an opaque identifier, so a LID (or
+// any other server) has no phone here.
+func ContactPhone(jid types.JID) string {
+	if jid.Server != types.DefaultUserServer {
+		return ""
+	}
+	return jid.User
+}
+
 func normalizePhoneRecipient(s string) (string, error) {
 	var phone strings.Builder
 	for i, ch := range s {

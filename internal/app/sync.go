@@ -234,6 +234,7 @@ func (a *App) Sync(ctx context.Context, opts SyncOptions) (SyncResult, error) {
 	}()
 	now = nowUTC().UnixNano()
 	lastEvent.Store(now)
+	a.refreshLIDPhoneMapOrWarn(syncCtx)
 	if err := a.migrateHistoricalLIDs(syncCtx); err != nil {
 		return SyncResult{MessagesStored: messagesStored.Load()}, err
 	}
@@ -298,6 +299,9 @@ func (a *App) Sync(ctx context.Context, opts SyncOptions) (SyncResult, error) {
 			return SyncResult{MessagesStored: messagesStored.Load()}, fmt.Errorf("record successful sync: %w", err)
 		}
 	}
+	// Copy the pairs learned during this sync. WithoutCancel: a follow stopped
+	// by its context still gets this copy.
+	a.refreshLIDPhoneMapOrWarn(context.WithoutCancel(ctx))
 	return SyncResult{MessagesStored: messagesStored.Load()}, nil
 }
 
@@ -478,7 +482,7 @@ func (a *App) storeParsedMessage(ctx context.Context, pm wa.ParsedMessage, optio
 		if info, err := a.wa.GetContact(ctx, chat); err == nil {
 			_ = a.db.UpsertContact(
 				chat.String(),
-				chat.User,
+				wa.ContactPhone(chat),
 				info.PushName,
 				info.FullName,
 				info.FirstName,
@@ -505,7 +509,7 @@ func (a *App) storeParsedMessage(ctx context.Context, pm wa.ParsedMessage, optio
 					}
 					_ = a.db.UpsertContact(
 						contactJID.String(),
-						contactJID.User,
+						wa.ContactPhone(contactJID),
 						info.PushName,
 						info.FullName,
 						info.FirstName,

@@ -23,6 +23,7 @@ wacli contacts tags rm --jid JID --tag TAG
 ## Notes
 
 - `search` matches alias, full name, push name, first name, business name, phone, and JID.
+- Stored `@lid` contacts have an empty `phone` and no device suffix (`123@lid`, not `123:27@lid`). Rows written by older versions, which copied the LID digits into `phone` or kept the device, are repaired at the next `sync` or write command that connects. The LID-to-phone pairs are in `wacli.db` table `lid_phone_map` ([integrations](integrations.md#lid-to-phone-map)).
 - `search` and `show` combine phone-number and `@lid` contact rows only when the local WhatsApp session has a verified mapping. Matching names alone never merge contacts. The combined result uses the phone-number JID and its actual phone number; an unmapped `@lid` stays separate with an empty `phone` field.
 - Search matches metadata and stored IDs on either row, as well as the resolved phone number. `--limit` applies after combining duplicates. A contact stored only as `@lid` is also searchable by its mapped phone number, including partial numbers.
 - For combined contacts, local aliases and system names retain their display precedence, with the phone-number row winning conflicts within each field. `show` accepts either stored JID or the resolved phone-number JID and combines tags. When the session knows the contact's `@lid`, `show` reports it as `lid`. Reading contacts never rewrites their stored rows or metadata.
