@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/mattn/go-sqlite3"
+	_ "github.com/mattn/go-sqlite3"
 	"github.com/openclaw/wacli/internal/fsutil"
 	"github.com/openclaw/wacli/internal/sqliteutil"
 	"github.com/openclaw/wacli/internal/store/storedb"
@@ -38,12 +38,13 @@ func OpenReadOnly(path string) (*DB, error) {
 // moment earlier opens with locking, cannot recreate them in read-only mode,
 // and fails with SQLITE_CANTOPEN. Checking again picks immutable mode once
 // they are gone, or locking again when another writer has opened meanwhile.
+// The error is not matched by code: the CGO_ENABLED=0 sqlite3 stub that the
+// Windows store test build compiles against has no sqlite3.Error.
 func openReadOnly(path string, sidecarsExist func(string) bool) (*DB, error) {
 	for attempt := 1; ; attempt++ {
 		immutable := !sidecarsExist(path)
 		db, err := open(path, true, immutable)
-		var sqliteErr sqlite3.Error
-		if immutable || attempt == 3 || !errors.As(err, &sqliteErr) || sqliteErr.Code != sqlite3.ErrCantOpen {
+		if err == nil || immutable || attempt == 3 {
 			return db, err
 		}
 	}

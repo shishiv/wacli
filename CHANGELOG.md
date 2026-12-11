@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Store: read-only opens (`messages wait`, `doctor`, `--read-only` commands) no longer fail with `unable to open database file` when the last writer closes the store during the open.
+
 - Contacts: `contacts prune-lid-map [--dry-run]` deletes the phone/LID pairs older `contacts check` runs left in `session.db` and `lid_phone_map`, keeping every pair a chat, contact, group, message or Signal session names.
 
 - Contacts: `contacts check` no longer writes the phone/LID pair of each registered number to `session.db`, and `--presence-mode quiet` connects without sending available presence.
