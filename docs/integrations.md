@@ -182,7 +182,7 @@ WHERE m.sender_jid GLOB '*@lid';
 
 - Both columns hold full JIDs without a device suffix (`123@lid`, `15551234567@s.whatsapp.net`); `updated_at` is when the pair was first seen or last changed.
 - `sync` refreshes the table when it connects and when it ends without an error, including when a `sync --follow` is stopped. Pairs learned while `--follow` runs arrive at its next start or stop. The table is created by the first writable open of a store, so readers must handle it missing.
-- Rows are never deleted. When a phone number gets a new LID, the old LID keeps its row, so one `phone_jid` can appear more than once; the row with the newest `updated_at` holds its current LID.
+- `sync` never deletes rows; only `contacts prune-lid-map` does, for pairs nothing else in the store names. When a phone number gets a new LID, the old LID keeps its row, so one `phone_jid` can appear more than once; the row with the newest `updated_at` holds its current LID.
 - Stored rows use JIDs without a device suffix. `sync` NDJSON events and webhook payloads can still carry one (`123:27@lid`); drop the `:27` part before joining them with the map.
 - A contact stored under `@lid` has an empty `phone`. Use the map, or `contacts resolve`, for its number.
 

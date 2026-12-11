@@ -1,6 +1,9 @@
 package store
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // LIDPhoneMapping pairs a LID JID with the phone-number JID WhatsApp reported
 // for it, both without a device suffix (`123@lid`, `5511…@s.whatsapp.net`).
@@ -14,7 +17,8 @@ type LIDPhoneMapping struct {
 // numbered migration: upstream binaries ignore the extra table, and no
 // upstream migration number is taken.
 //
-// Rows are only inserted or updated, never deleted. whatsmeow forgets a LID
+// Sync only inserts or updates rows; `contacts prune-lid-map` deletes the
+// pairs nothing else in the store names. whatsmeow forgets a LID
 // once its phone number gets a new one, but history and readers may still
 // hold the old LID, so its row keeps saying which number it belonged to. A
 // phone JID can therefore appear in several rows; the newest updated_at is its
@@ -122,4 +126,125 @@ func (d *DB) RepairLIDContacts() error {
 		}
 	}
 	return tx.Commit()
+}
+
+// ListLIDPhoneMappings returns every lid_phone_map row.
+func (d *DB) ListLIDPhoneMappings() ([]LIDPhoneMapping, error) {
+	rows, err := d.sql.Query(`SELECT lid_jid, phone_jid FROM lid_phone_map ORDER BY phone_jid, lid_jid`)
+	if err != nil {
+		return nil, fmt.Errorf("list lid mappings: %w", err)
+	}
+	defer rows.Close()
+	var out []LIDPhoneMapping
+	for rows.Next() {
+		var m LIDPhoneMapping
+		if err := rows.Scan(&m.LIDJID, &m.PhoneJID); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// DeleteLIDPhoneMappings deletes the rows that still hold exactly these
+// pairs, in one transaction, and returns how many it deleted.
+func (d *DB) DeleteLIDPhoneMappings(mappings []LIDPhoneMapping) (int, error) {
+	if len(mappings) == 0 {
+		return 0, nil
+	}
+	tx, err := d.sql.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	deleted := 0
+	for _, m := range mappings {
+		res, err := tx.Exec(`DELETE FROM lid_phone_map WHERE lid_jid = ? AND phone_jid = ?`, m.LIDJID, m.PhoneJID)
+		if err != nil {
+			return 0, fmt.Errorf("delete lid mapping: %w", err)
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return 0, err
+		}
+		deleted += int(n)
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return deleted, nil
+}
+
+// identityColumns lists every wacli.db column that names a person, outside
+// lid_phone_map itself.
+var identityColumns = []struct{ table, column string }{
+	{"chats", "jid"},
+	{"contacts", "jid"},
+	{"contacts", "phone"},
+	{"contact_aliases", "jid"},
+	{"contact_tags", "jid"},
+	{"groups", "owner_jid"},
+	{"group_participants", "user_jid"},
+	{"messages", "chat_jid"},
+	{"messages", "sender_jid"},
+	{"messages", "quoted_sender_jid"},
+	{"status_messages", "sender_jid"},
+	{"call_events", "chat_jid"},
+	{"call_events", "sender_jid"},
+	{"starred", "chat_jid"},
+	{"starred", "sender_jid"},
+	{"polls", "sender_jid"},
+	{"poll_votes", "voter_jid"},
+	{"message_receipts", "recipient_jid"},
+}
+
+// IdentityUsers returns the user part (see IdentityUser) of every person
+// wacli.db mentions in a chat, contact, group, message, call, poll or
+// receipt. A table missing from an older store contributes nothing.
+func (d *DB) IdentityUsers() (map[string]bool, error) {
+	users := map[string]bool{}
+	for _, c := range identityColumns {
+		ok, err := d.tableExists(c.table)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			continue
+		}
+		rows, err := d.sql.Query(`SELECT DISTINCT ` + c.column + ` FROM ` + c.table + ` WHERE ` + c.column + ` IS NOT NULL`)
+		if err != nil {
+			return nil, fmt.Errorf("read %s.%s: %w", c.table, c.column, err)
+		}
+		for rows.Next() {
+			var v string
+			if err := rows.Scan(&v); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			if user, ok := IdentityUser(v); ok {
+				users[user] = true
+			}
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, err
+		}
+	}
+	return users, nil
+}
+
+// IdentityUser returns the digits that identify a person in a JID
+// (`5511…@s.whatsapp.net`, `123:4@lid`), a Signal address (`123_1:0`) or a
+// phone (`+5511…`). The digits may be a phone number or a LID.
+func IdentityUser(s string) (string, bool) {
+	s = strings.TrimPrefix(strings.TrimSpace(s), "+")
+	end := 0
+	for end < len(s) && s[end] >= '0' && s[end] <= '9' {
+		end++
+	}
+	if end == 0 || (end < len(s) && !strings.ContainsRune("@:._", rune(s[end]))) {
+		return "", false
+	}
+	return s[:end], true
 }
