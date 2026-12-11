@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"go.mau.fi/whatsmeow"
+	waBinary "go.mau.fi/whatsmeow/binary"
 	"go.mau.fi/whatsmeow/types"
 )
 
@@ -55,6 +56,60 @@ func (c *Client) IsOnWhatsApp(ctx context.Context, phones []string) ([]types.IsO
 		return nil, fmt.Errorf("not connected")
 	}
 	return cli.IsOnWhatsApp(ctx, phones)
+}
+
+// CheckRegistrations asks WhatsApp which phones are registered with the same
+// usync query as whatsmeow's IsOnWhatsApp, but does not write the returned
+// phone/LID pairs to the session's whatsmeow_lid_map. A registration check
+// must not leave a record of every number it looked up; sends still learn the
+// pair through IsOnWhatsApp and GetUserInfo.
+func (c *Client) CheckRegistrations(ctx context.Context, phones []string) ([]types.IsOnWhatsAppResponse, error) {
+	c.mu.Lock()
+	cli := c.client
+	c.mu.Unlock()
+	if cli == nil || !cli.IsConnected() {
+		return nil, fmt.Errorf("not connected")
+	}
+	jids := make([]types.JID, len(phones))
+	for i, phone := range phones {
+		jids[i] = types.NewJID(phone, types.LegacyUserServer)
+	}
+	list, err := cli.DangerousInternals().Usync(ctx, jids, "query", "interactive", []waBinary.Node{
+		{Tag: "contact", Attrs: waBinary.Attrs{"addressing_mode": "lid"}},
+		{Tag: "business", Content: []waBinary.Node{{Tag: "verified_name"}}},
+		{Tag: "disappearing_mode"},
+		{Tag: "username"},
+	})
+	if err != nil {
+		return nil, err
+	}
+	return parseRegistrationList(list), nil
+}
+
+// parseRegistrationList reads a usync contact list the way whatsmeow's
+// IsOnWhatsApp does, without its verified business name.
+func parseRegistrationList(list *waBinary.Node) []types.IsOnWhatsAppResponse {
+	children := list.GetChildren()
+	out := make([]types.IsOnWhatsAppResponse, 0, len(children))
+	querySuffix := "@" + types.LegacyUserServer
+	for _, child := range children {
+		ag := child.AttrGetter()
+		jid := ag.OptionalJIDOrEmpty("jid")
+		pnJID := ag.OptionalJIDOrEmpty("pn_jid")
+		if child.Tag != "user" || (jid.IsEmpty() && pnJID.IsEmpty()) {
+			continue
+		}
+		info := types.IsOnWhatsAppResponse{JID: jid, PhoneNumber: pnJID}
+		if jid.IsEmpty() {
+			info.JID = pnJID
+		}
+		contactNode := child.GetChildByTag("contact")
+		info.IsIn = contactNode.AttrGetter().String("type") == "in"
+		contactQuery, _ := contactNode.Content.([]byte)
+		info.Query = strings.TrimSuffix(string(contactQuery), querySuffix)
+		out = append(out, info)
+	}
+	return out
 }
 
 func (c *Client) GetContact(ctx context.Context, jid types.JID) (types.ContactInfo, error) {

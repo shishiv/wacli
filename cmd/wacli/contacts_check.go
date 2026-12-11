@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 
+	appPkg "github.com/openclaw/wacli/internal/app"
 	"github.com/openclaw/wacli/internal/out"
 	"github.com/openclaw/wacli/internal/wa"
 	"github.com/spf13/cobra"
@@ -13,21 +14,29 @@ import (
 )
 
 func newContactsCheckCmd(flags *rootFlags) *cobra.Command {
-	return &cobra.Command{
+	var presenceModeFlag string
+	cmd := &cobra.Command{
 		Use:   "check <phone> [phone...]",
 		Short: "Check live whether phone numbers are registered on WhatsApp",
 		Long: "Query WhatsApp's servers whether each phone number is registered.\n" +
 			"Accepts +E164 numbers, common formatting, or user JIDs.\n" +
-			"Connects with the account session; results are not stored locally.",
+			"Connects with the account session; results are not stored locally,\n" +
+			"including the phone/LID pairs WhatsApp returns.",
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runContactsCheck(flags, args)
+			presenceMode, err := appPkg.ParseSyncPresenceMode(presenceModeFlag)
+			if err != nil {
+				return err
+			}
+			return runContactsCheck(flags, args, presenceMode)
 		},
 	}
+	cmd.Flags().StringVar(&presenceModeFlag, "presence-mode", string(appPkg.SyncPresenceModeNormal), "presence after connecting: normal sends available, quiet sends none")
+	return cmd
 }
 
 type registrationChecker interface {
-	IsOnWhatsApp(ctx context.Context, phones []string) ([]types.IsOnWhatsAppResponse, error)
+	CheckRegistrations(ctx context.Context, phones []string) ([]types.IsOnWhatsAppResponse, error)
 }
 
 type contactCheckResult struct {
@@ -59,7 +68,7 @@ func checkRegistrations(ctx context.Context, checker registrationChecker, inputs
 		results = append(results, contactCheckResult{Query: in, Phone: jid.User})
 	}
 
-	resps, err := checker.IsOnWhatsApp(ctx, phones)
+	resps, err := checker.CheckRegistrations(ctx, phones)
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +92,7 @@ func checkRegistrations(ctx context.Context, checker registrationChecker, inputs
 
 const contactsCheckKind = "contacts_check"
 
-func runContactsCheck(flags *rootFlags, args []string) error {
+func runContactsCheck(flags *rootFlags, args []string, presenceMode appPkg.SyncPresenceMode) error {
 	if err := flags.requireWritable(); err != nil {
 		return err
 	}
@@ -110,7 +119,7 @@ func runContactsCheck(flags *rootFlags, args []string) error {
 	if err := a.EnsureAuthed(ctx); err != nil {
 		return err
 	}
-	if err := a.Connect(ctx, false, nil); err != nil {
+	if err := a.ConnectWithPresenceMode(ctx, presenceMode); err != nil {
 		return err
 	}
 
