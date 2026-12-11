@@ -41,6 +41,7 @@ type WAClient interface {
 	ResolvePNToLID(ctx context.Context, jid types.JID) types.JID
 	GetUserInfo(ctx context.Context, jids []types.JID) (map[types.JID]types.UserInfo, error)
 	IsOnWhatsApp(ctx context.Context, phones []string) ([]types.IsOnWhatsAppResponse, error)
+	CheckRegistrations(ctx context.Context, phones []string) ([]types.IsOnWhatsAppResponse, error)
 	GetContact(ctx context.Context, jid types.JID) (types.ContactInfo, error)
 	GetAllContacts(ctx context.Context) (map[types.JID]types.ContactInfo, error)
 
@@ -320,6 +321,17 @@ func (a *App) AllowUnauthed() bool { return a.opts.AllowUnauthed }
 func (a *App) ReadOnly() bool      { return a.opts.ReadOnly }
 
 func (a *App) Connect(ctx context.Context, allowQR bool, qrWriter func(string)) error {
+	return a.connect(ctx, wa.ConnectOptions{AllowQR: allowQR, OnQRCode: qrWriter})
+}
+
+// ConnectWithPresenceMode connects an authenticated session; quiet mode skips
+// the available presence sent after connect, so the account does not show
+// online for a one-shot command.
+func (a *App) ConnectWithPresenceMode(ctx context.Context, mode SyncPresenceMode) error {
+	return a.connect(ctx, wa.ConnectOptions{SuppressInitialAvailablePresence: !mode.SendsAvailablePresence()})
+}
+
+func (a *App) connect(ctx context.Context, opts wa.ConnectOptions) error {
 	if a.opts.ReadOnly {
 		return fmt.Errorf("read-only mode: command would connect to WhatsApp")
 	}
@@ -338,10 +350,7 @@ func (a *App) Connect(ctx context.Context, allowQR bool, qrWriter func(string)) 
 	if err := a.sessionState.prepareConnect(a.wa.IsConnected); err != nil {
 		return err
 	}
-	if err := a.wa.Connect(ctx, wa.ConnectOptions{
-		AllowQR:  allowQR,
-		OnQRCode: qrWriter,
-	}); err != nil {
+	if err := a.wa.Connect(ctx, opts); err != nil {
 		return err
 	}
 	return a.sessionState.waitForLogin(ctx)

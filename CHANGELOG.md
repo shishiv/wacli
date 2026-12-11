@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Contacts: `contacts check` no longer writes the phone/LID pair of each registered number to `session.db`, and `--presence-mode quiet` connects without sending available presence.
+
 - Contacts: store `@lid` contacts and senders without the device suffix and without LID digits in `phone`, repair rows written by older versions, and copy the session's LID-to-phone pairs into the `lid_phone_map` table of `wacli.db` on every sync.
 
 - Security: build with Go 1.27.4 to fix GO-2026-6859 while retaining the Go 1.27.0 source minimum. Thanks @artemgetmann (#568).

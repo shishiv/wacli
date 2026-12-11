@@ -17,7 +17,7 @@ type fakeRegistrationChecker struct {
 	err       error
 }
 
-func (f *fakeRegistrationChecker) IsOnWhatsApp(_ context.Context, phones []string) ([]types.IsOnWhatsAppResponse, error) {
+func (f *fakeRegistrationChecker) CheckRegistrations(_ context.Context, phones []string) ([]types.IsOnWhatsAppResponse, error) {
 	f.gotPhones = append([]string(nil), phones...)
 	if f.err != nil {
 		return nil, f.err
