@@ -27,14 +27,30 @@ type DB struct {
 }
 
 func Open(path string) (*DB, error) {
-	return open(path, false)
+	return open(path, false, false)
 }
 
 func OpenReadOnly(path string) (*DB, error) {
-	return open(path, true)
+	return openReadOnly(path, sqliteSidecarsExist)
 }
 
-func open(path string, readOnly bool) (*DB, error) {
+// The last writer to close removes -wal and -shm. A reader that saw them a
+// moment earlier opens with locking, cannot recreate them in read-only mode,
+// and fails with SQLITE_CANTOPEN. Checking again picks immutable mode once
+// they are gone, or locking again when another writer has opened meanwhile.
+// The error is not matched by code: the CGO_ENABLED=0 sqlite3 stub that the
+// Windows store test build compiles against has no sqlite3.Error.
+func openReadOnly(path string, sidecarsExist func(string) bool) (*DB, error) {
+	for attempt := 1; ; attempt++ {
+		immutable := !sidecarsExist(path)
+		db, err := open(path, true, immutable)
+		if err == nil || immutable || attempt == 3 {
+			return db, err
+		}
+	}
+}
+
+func open(path string, readOnly, immutable bool) (*DB, error) {
 	if strings.TrimSpace(path) == "" {
 		return nil, fmt.Errorf("db path is required")
 	}
@@ -50,7 +66,7 @@ func open(path string, readOnly bool) (*DB, error) {
 		return nil, fmt.Errorf("create db directory: %w", err)
 	}
 
-	db, err := sql.Open("sqlite3", sqliteURI(path, readOnly))
+	db, err := sql.Open("sqlite3", sqliteURI(path, readOnly, immutable))
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}
@@ -87,20 +103,23 @@ func (d *DB) hasTable(name string) bool {
 	return err == nil && ok
 }
 
-func sqliteURI(path string, readOnly bool) string {
+func sqliteURI(path string, readOnly, immutable bool) string {
 	params := "_foreign_keys=on&_busy_timeout=5000"
 	if readOnly {
 		params += "&mode=ro&_query_only=1&readonly_shm=1"
-		if !sqliteSidecarsExist(path) {
+		if immutable {
 			params += "&immutable=1"
 		}
 	}
 	return sqliteutil.FileURI(path, params)
 }
 
+// An empty -wal holds no frames. A read-only open that fails on a WAL
+// database without -shm leaves one behind.
 func sqliteSidecarsExist(path string) bool {
 	for _, suffix := range []string{"-journal", "-wal", "-shm"} {
-		if _, err := os.Stat(path + suffix); err == nil {
+		info, err := os.Stat(path + suffix)
+		if err == nil && (suffix != "-wal" || info.Size() > 0) {
 			return true
 		}
 	}

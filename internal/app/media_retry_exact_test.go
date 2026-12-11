@@ -140,11 +140,34 @@ func TestRetryMediaMessagePhoneGoneRequiresExpiredCDN(t *testing.T) {
 type exactDeadlineWA struct {
 	*fakeWA
 	deadline time.Time
+	onSend   func()
 }
 
 func (f *exactDeadlineWA) SendMediaRetryReceipt(ctx context.Context, info *types.MessageInfo, key []byte) error {
 	f.deadline, _ = ctx.Deadline()
+	if f.onSend != nil {
+		f.onSend()
+	}
 	return f.fakeWA.SendMediaRetryReceipt(ctx, info, key)
+}
+
+// A caller deadline that the test expires once the receipt is out, so a slow
+// machine cannot spend it on store reads before the receipt is sent.
+type expiringCtx struct {
+	context.Context
+	deadline time.Time
+	expired  chan struct{}
+}
+
+func (c *expiringCtx) Deadline() (time.Time, bool) { return c.deadline, true }
+func (c *expiringCtx) Done() <-chan struct{}       { return c.expired }
+func (c *expiringCtx) Err() error {
+	select {
+	case <-c.expired:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
 }
 
 func TestRetryMediaMessageWaitCapAndCallerDeadline(t *testing.T) {
@@ -152,21 +175,28 @@ func TestRetryMediaMessageWaitCapAndCallerDeadline(t *testing.T) {
 	f := &exactDeadlineWA{fakeWA: base}
 	a.wa = f
 	base.onMediaRetry = notOnPhoneHook
-	start := time.Now()
+	before := time.Now()
 	if _, err := a.RetryMediaMessage(context.Background(), chat, "target", time.Hour); err != nil {
 		t.Fatal(err)
 	}
-	if f.deadline.IsZero() || f.deadline.After(start.Add(30*time.Second+100*time.Millisecond)) || f.deadline.Before(start.Add(29*time.Second)) {
-		t.Fatalf("uncapped deadline: %v", f.deadline)
+	after := time.Now()
+	if f.deadline.Before(before.Add(30*time.Second)) || f.deadline.After(after.Add(30*time.Second)) {
+		t.Fatalf("deadline %v not thirty seconds after the call started (%v to %v)", f.deadline, before, after)
 	}
+
 	base.onMediaRetry = nil
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
-	defer cancel()
-	want, _ := ctx.Deadline()
-	start = time.Now()
+	ctx := &expiringCtx{Context: context.Background(), deadline: time.Now().Add(10 * time.Second), expired: make(chan struct{})}
+	var expiredAt time.Time
+	f.onSend = func() {
+		expiredAt = time.Now()
+		close(ctx.expired)
+	}
 	_, err := a.RetryMediaMessage(ctx, chat, "target", time.Hour)
-	if !errors.Is(err, context.DeadlineExceeded) || !f.deadline.Equal(want) || time.Since(start) > time.Second {
-		t.Fatalf("caller deadline lost: deadline=%v want=%v error=%v", f.deadline, want, err)
+	if !errors.Is(err, context.DeadlineExceeded) || !f.deadline.Equal(ctx.deadline) {
+		t.Fatalf("caller deadline lost: deadline=%v want=%v error=%v", f.deadline, ctx.deadline, err)
+	}
+	if waited := time.Since(expiredAt); waited > 5*time.Second {
+		t.Fatalf("returned %v after the caller deadline", waited)
 	}
 }
 
