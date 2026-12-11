@@ -29,9 +29,9 @@ session.db (whatsmeow_lid_map) and wacli.db (lid_phone_map).
 
 A pair is deleted only when neither its LID nor its phone appears anywhere
 else in either database: no chat, contact, alias, tag, group, message, call,
-poll, receipt, Signal session or address-book entry. WhatsApp sends the pair
-again with the next message, so a deleted pair comes back if the person
-writes later.
+poll, receipt, Signal session or address-book entry. A deleted pair is
+learned again when that person's message carries both addresses or before a
+send to the number.
 
 Use --dry-run to list the pairs first; it only reads and works while
 sync --follow runs. Deleting needs the store lock, so stop sync --follow.`,

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Contacts: `contacts prune-lid-map [--dry-run]` deletes the phone/LID pairs older `contacts check` runs left in `session.db` and `lid_phone_map`, keeping every pair a chat, contact, group, message or Signal session names.
+
 - Contacts: `contacts check` no longer writes the phone/LID pair of each registered number to `session.db`, and `--presence-mode quiet` connects without sending available presence.
 
 - Contacts: store `@lid` contacts and senders without the device suffix and without LID digits in `phone`, repair rows written by older versions, and copy the session's LID-to-phone pairs into the `lid_phone_map` table of `wacli.db` on every sync.

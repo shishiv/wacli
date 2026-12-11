@@ -17,7 +17,8 @@ type LIDPhoneMapping struct {
 // numbered migration: upstream binaries ignore the extra table, and no
 // upstream migration number is taken.
 //
-// Rows are only inserted or updated, never deleted. whatsmeow forgets a LID
+// Sync only inserts or updates rows; `contacts prune-lid-map` deletes the
+// pairs nothing else in the store names. whatsmeow forgets a LID
 // once its phone number gets a new one, but history and readers may still
 // hold the old LID, so its row keeps saying which number it belonged to. A
 // phone JID can therefore appear in several rows; the newest updated_at is its
