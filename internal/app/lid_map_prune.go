@@ -54,17 +54,21 @@ func (a *App) UnreferencedLIDPairs(ctx context.Context) ([]store.LIDPhoneMapping
 			return nil, fmt.Errorf("open session sqlite: %w", err)
 		}
 		defer db.Close()
-		if err := addSessionIdentityUsers(ctx, db, users); err != nil {
-			return nil, err
-		}
+		var sessionPairs []store.LIDPhoneMapping
 		err = scanSessionPairs(ctx, db, "whatsmeow_lid_map", `SELECT lid, pn FROM whatsmeow_lid_map`, func(lid, pn string) {
 			if allDigits(lid) && allDigits(pn) {
-				pairs = append(pairs, store.LIDPhoneMapping{LIDJID: lid + "@lid", PhoneJID: pn + "@s.whatsapp.net"})
+				sessionPairs = append(sessionPairs, store.LIDPhoneMapping{LIDJID: lid + "@lid", PhoneJID: pn + "@s.whatsapp.net"})
 			}
 		})
 		if err != nil {
 			return nil, err
 		}
+		if len(sessionPairs) > 0 || len(pairs) > 0 {
+			if err := addSessionIdentityUsers(ctx, db, users); err != nil {
+				return nil, err
+			}
+		}
+		pairs = append(pairs, sessionPairs...)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
@@ -158,7 +162,9 @@ func addSessionIdentityUsers(ctx context.Context, db *sql.DB, users map[string]b
 			return fmt.Errorf("inspect session %s: %w", c.table, err)
 		}
 		if n == 0 {
-			continue
+			// A column whatsmeow renamed would hide its references and get
+			// a real contact's pair deleted.
+			return fmt.Errorf("session.db has no %s.%s column; refusing to decide which LID pairs are in use", c.table, c.column)
 		}
 		err := scanSessionPairs(ctx, db, c.table, `SELECT DISTINCT `+c.column+`, '' FROM `+c.table, func(v, _ string) {
 			if user, ok := store.IdentityUser(v); ok {

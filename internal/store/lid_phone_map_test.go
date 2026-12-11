@@ -119,3 +119,26 @@ func TestRepairLIDContactsFoldsDeviceRowsAndClearsLIDPhones(t *testing.T) {
 		t.Fatalf("phone contact lost its phone: %+v", caio)
 	}
 }
+
+func TestIdentityUserReadsEveryStoredIdentityForm(t *testing.T) {
+	for _, tc := range []struct {
+		in, want string
+		ok       bool
+	}{
+		{"15550000001@s.whatsapp.net", "15550000001", true},
+		{"100000000000001:27@lid", "100000000000001", true},
+		{"100000000000001_1:0", "100000000000001", true}, // Signal address of a LID
+		{"15550000001.0:3", "15550000001", true},
+		{"+15550000001", "15550000001", true},
+		{"15550000001", "15550000001", true},
+		{" 15550000001@s.whatsapp.net ", "15550000001", true},
+		{"status@broadcast", "", false},
+		{"1555 0000001", "", false},
+		{"", "", false},
+	} {
+		got, ok := IdentityUser(tc.in)
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("IdentityUser(%q) = %q, %v; want %q, %v", tc.in, got, ok, tc.want, tc.ok)
+		}
+	}
+}
