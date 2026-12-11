@@ -46,18 +46,30 @@ func storeWaitMessage(t *testing.T, storeDir string, p store.UpsertMessageParams
 	}
 }
 
-// storeWaitMessageLater stores p while wait is polling, as sync --follow would.
+// storeWaitMessageLater stores p while wait is polling, as sync --follow would:
+// the writer opens the store after wait started and keeps it open until the
+// test ends. Closing it mid-wait would delete the WAL sidecars under a reader
+// that just chose locking mode for them, which sync --follow never does.
 func storeWaitMessageLater(t *testing.T, storeDir string, delay time.Duration, p store.UpsertMessageParams) {
 	t.Helper()
 	done := make(chan error, 1)
+	var db *store.DB
 	go func() {
 		time.Sleep(delay)
+		var err error
+		if db, err = store.Open(filepath.Join(storeDir, "wacli.db")); err != nil {
+			done <- err
+			return
+		}
 		p.Timestamp = time.Now()
-		done <- upsertWaitMessage(storeDir, p)
+		done <- upsertWaitMessageInto(db, p)
 	}()
 	t.Cleanup(func() {
 		if err := <-done; err != nil {
 			t.Error(err)
+		}
+		if db != nil {
+			_ = db.Close()
 		}
 	})
 }
@@ -68,6 +80,10 @@ func upsertWaitMessage(storeDir string, p store.UpsertMessageParams) error {
 		return err
 	}
 	defer db.Close()
+	return upsertWaitMessageInto(db, p)
+}
+
+func upsertWaitMessageInto(db *store.DB, p store.UpsertMessageParams) error {
 	if p.ChatJID == "" {
 		p.ChatJID = waitGroup
 	}
