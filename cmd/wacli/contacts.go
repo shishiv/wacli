@@ -20,6 +20,7 @@ func newContactsCmd(flags *rootFlags) *cobra.Command {
 	cmd.AddCommand(newContactsShowCmd(flags))
 	cmd.AddCommand(newContactsResolveCmd(flags))
 	cmd.AddCommand(newContactsCheckCmd(flags))
+	cmd.AddCommand(newContactsPruneLIDMapCmd(flags))
 	cmd.AddCommand(newContactsRefreshCmd(flags))
 	cmd.AddCommand(newContactsImportSystemCmd(flags))
 	cmd.AddCommand(newContactsSaveCmd(flags))
