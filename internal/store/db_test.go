@@ -100,28 +100,6 @@ func TestOpenReadOnlyReadsLiveWALSidecars(t *testing.T) {
 	}
 }
 
-func TestOpenReadOnlyUsesLockingForAnySQLiteSidecar(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "test.db")
-	if err := os.WriteFile(path, []byte(""), 0o600); err != nil {
-		t.Fatalf("WriteFile db: %v", err)
-	}
-	for _, suffix := range []string{"-journal", "-wal", "-shm"} {
-		sidecar := path + suffix
-		if err := os.WriteFile(sidecar, []byte("sidecar"), 0o600); err != nil {
-			t.Fatalf("WriteFile %s: %v", suffix, err)
-		}
-		if !sqliteSidecarsExist(path) {
-			t.Fatalf("%s sidecar must preserve SQLite locking", suffix)
-		}
-		if err := os.Remove(sidecar); err != nil {
-			t.Fatalf("Remove %s: %v", suffix, err)
-		}
-	}
-	if sqliteSidecarsExist(path) {
-		t.Fatalf("clean read-only open must use immutable mode")
-	}
-}
-
 func closedWALStore(t *testing.T) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "test.db")

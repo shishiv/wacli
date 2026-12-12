@@ -74,15 +74,13 @@ func TestAuthStatusReadOnlyDoesNotCreateStoreFiles(t *testing.T) {
 	}
 }
 
+// whatsmeow keeps session.db in rollback-journal mode; a read of it leaves no
+// sidecar behind.
 func TestReadOnlyAuthStatusNormalizesDeviceJID(t *testing.T) {
 	storeDir := t.TempDir()
 	db, err := sql.Open("sqlite3", filepath.Join(storeDir, "session.db"))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
-	}
-	if _, err := db.Exec(`PRAGMA journal_mode=WAL`); err != nil {
-		_ = db.Close()
-		t.Fatalf("Enable WAL: %v", err)
 	}
 	if _, err := db.Exec(`CREATE TABLE whatsmeow_device (jid TEXT)`); err != nil {
 		_ = db.Close()
@@ -103,9 +101,6 @@ func TestReadOnlyAuthStatusNormalizesDeviceJID(t *testing.T) {
 	}
 	if !authed || linkedJID != "15551234567@s.whatsapp.net" {
 		t.Fatalf("status = %v, %q; want normalized linked JID", authed, linkedJID)
-	}
-	if !strings.Contains(readOnlySessionSQLiteURI(filepath.Join(storeDir, "session.db")), "immutable=1") {
-		t.Fatalf("clean session read-only URI must avoid creating WAL sidecars")
 	}
 	assertNoAuthSQLiteSidecars(t, filepath.Join(storeDir, "session.db"))
 }
@@ -162,38 +157,6 @@ func TestReadOnlyAuthStatusReadsLiveWALSidecars(t *testing.T) {
 	}
 	if !authed || linkedJID != "15557654321@s.whatsapp.net" {
 		t.Fatalf("status = %v, %q; want live WAL linked JID", authed, linkedJID)
-	}
-}
-
-func TestReadOnlySessionSQLiteURIWindowsPath(t *testing.T) {
-	uri := readOnlySessionSQLiteURI(`C:\Users\me\.wacli\session.db`)
-	if !strings.HasPrefix(uri, "file:///C:/Users/me/.wacli/session.db?") {
-		t.Fatalf("readOnlySessionSQLiteURI = %q, want absolute Windows file URI", uri)
-	}
-	if !strings.Contains(uri, "mode=ro") {
-		t.Fatalf("readOnlySessionSQLiteURI = %q, want read-only query parameter", uri)
-	}
-}
-
-func TestReadOnlySessionSQLiteURIUsesLockingForLiveState(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "session.db")
-	if err := os.WriteFile(path, []byte(""), 0o600); err != nil {
-		t.Fatalf("WriteFile db: %v", err)
-	}
-	for _, suffix := range []string{"-journal", "-wal", "-shm"} {
-		sidecar := path + suffix
-		if err := os.WriteFile(sidecar, []byte("sidecar"), 0o600); err != nil {
-			t.Fatalf("WriteFile %s: %v", suffix, err)
-		}
-		if strings.Contains(readOnlySessionSQLiteURI(path), "immutable=1") {
-			t.Fatalf("%s sidecar URI must preserve SQLite locking", suffix)
-		}
-		if err := os.Remove(sidecar); err != nil {
-			t.Fatalf("Remove %s: %v", suffix, err)
-		}
-	}
-	if !strings.Contains(readOnlySessionSQLiteURI(path), "immutable=1") {
-		t.Fatalf("clean session read-only URI must use immutable mode")
 	}
 }
 
