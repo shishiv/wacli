@@ -30,24 +30,27 @@ func Open(path string) (*DB, error) {
 	return open(path, false, false)
 }
 
+// OpenReadOnly opens with SQLite's normal locking, so a writer that opens the
+// store mid-read cannot checkpoint over the pages being read. That needs -wal
+// and -shm; SQLite creates them when they are missing and the next writer to
+// close removes them. Only when SQLite cannot create them, as in a store
+// directory this process cannot write, and none exist, does the read fall back
+// to immutable mode. Other errors, such as a busy store, do not fall back: a
+// writer can start at any moment, and an immutable reader would not notice.
+// The error is matched by message: the CGO_ENABLED=0 sqlite3 stub that the
+// Windows store test build compiles against has no sqlite3.Error.
 func OpenReadOnly(path string) (*DB, error) {
-	return openReadOnly(path, sqliteSidecarsExist)
+	db, err := open(path, true, false)
+	if err == nil || !sidecarsUncreatable(err) || sqliteSidecarsExist(path) {
+		return db, err
+	}
+	return open(path, true, true)
 }
 
-// The last writer to close removes -wal and -shm. A reader that saw them a
-// moment earlier opens with locking, cannot recreate them in read-only mode,
-// and fails with SQLITE_CANTOPEN. Checking again picks immutable mode once
-// they are gone, or locking again when another writer has opened meanwhile.
-// The error is not matched by code: the CGO_ENABLED=0 sqlite3 stub that the
-// Windows store test build compiles against has no sqlite3.Error.
-func openReadOnly(path string, sidecarsExist func(string) bool) (*DB, error) {
-	for attempt := 1; ; attempt++ {
-		immutable := !sidecarsExist(path)
-		db, err := open(path, true, immutable)
-		if err == nil || immutable || attempt == 3 {
-			return db, err
-		}
-	}
+func sidecarsUncreatable(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "unable to open database file") ||
+		strings.Contains(msg, "attempt to write a readonly database")
 }
 
 func open(path string, readOnly, immutable bool) (*DB, error) {
@@ -106,7 +109,7 @@ func (d *DB) hasTable(name string) bool {
 func sqliteURI(path string, readOnly, immutable bool) string {
 	params := "_foreign_keys=on&_busy_timeout=5000"
 	if readOnly {
-		params += "&mode=ro&_query_only=1&readonly_shm=1"
+		params += "&mode=ro&_query_only=1"
 		if immutable {
 			params += "&immutable=1"
 		}
@@ -114,8 +117,7 @@ func sqliteURI(path string, readOnly, immutable bool) string {
 	return sqliteutil.FileURI(path, params)
 }
 
-// An empty -wal holds no frames. A read-only open that fails on a WAL
-// database without -shm leaves one behind.
+// An empty -wal holds no frames, so it does not count.
 func sqliteSidecarsExist(path string) bool {
 	for _, suffix := range []string{"-journal", "-wal", "-shm"} {
 		info, err := os.Stat(path + suffix)
