@@ -30,6 +30,8 @@ Pass validated arguments directly to the executable, without a shell. Bound quer
 
 Read commands work alongside the store lock held by `sync --follow`. Keep `--read-only` enabled on every wrapped invocation. Some write commands can delegate to the daemon, so a lock is not an authorization boundary. Sending, deletion, account management, and history backfill should be absent from a read-only tool allowlist; a separate write integration needs explicit user authorization for each action.
 
+Read-only commands never write `wacli.db`. They open it with SQLite locking, so a writer that starts during a read cannot change the pages being read. When no writer has the store open, that read creates an empty `wacli.db-wal` and a `wacli.db-shm`, and the next writer to close removes them. A store directory the wrapper cannot write, such as a read-only mount, still works: with no sidecars present, the read opens the closed database as immutable.
+
 `media download` is a special case: `--read-only` requires an explicit `--output` and still writes that file. If exposed, choose a wrapper-owned download directory and filename rather than accepting an arbitrary output path from the model; see [media downloads](media.md#download).
 
 Without `--connect`, `doctor` reports local state, not the daemon's live connection. `connected: false` alongside `connection_state: "locked_by_other_process"` can be expected while sync owns the store; it does not prove sync is offline. The heartbeat's `last_activity_at` is observed activity, not a liveness guarantee. See [doctor](doctor.md) before designing health checks.

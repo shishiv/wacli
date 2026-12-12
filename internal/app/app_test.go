@@ -79,7 +79,9 @@ func TestNewReadOnlyUsesReadOnlyStore(t *testing.T) {
 		t.Fatalf("read-only UpsertChat err = %v, want readonly error", err)
 	}
 
-	assertNoAppSQLiteSidecars(t, filepath.Join(storeDir, "wacli.db"))
+	if info, err := os.Stat(filepath.Join(storeDir, "wacli.db-wal")); err == nil && info.Size() != 0 {
+		t.Fatalf("wacli.db-wal size = %d after read-only use, want 0", info.Size())
+	}
 }
 
 func TestOpenWARejectsReadOnlyWithoutCreatingSession(t *testing.T) {

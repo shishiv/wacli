@@ -154,11 +154,16 @@ func retrievalFingerprint(t *testing.T, dir string) map[string]string {
 			continue
 		}
 		p := filepath.Join(dir, e.Name())
+		info, _ := os.Stat(p)
+		// A read-only wacli.db open records its read position in -shm and may
+		// create an empty -wal; only WAL frames would carry data.
+		if e.Name() == "wacli.db-shm" || e.Name() == "wacli.db-wal" && info.Size() == 0 {
+			continue
+		}
 		b, err := os.ReadFile(p)
 		if err != nil {
 			t.Fatal(err)
 		}
-		info, _ := os.Stat(p)
 		out[e.Name()] = fmt.Sprintf("%x/%d/%s/%o", sha256.Sum256(b), info.Size(), info.ModTime(), info.Mode())
 	}
 	return out

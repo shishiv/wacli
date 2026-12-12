@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Store: read-only opens of `wacli.db` use SQLite locking even when no writer has the store open. They still never write `wacli.db`, but they may create an empty `-wal` and a `-shm`, which the next writer removes. A writer that opens the store mid-read no longer makes the reader fail with `database disk image is malformed`, and a writer in the same process as a read-only handle no longer fails with `attempt to write a readonly database`. Immutable mode remains only for a closed store in a directory the reader cannot write.
+
 - Store: read-only opens (`messages wait`, `doctor`, `--read-only` commands) no longer fail with `unable to open database file` when the last writer closes the store during the open.
 
 - Contacts: `contacts prune-lid-map [--dry-run]` deletes the phone/LID pairs older `contacts check` runs left in `session.db` and `lid_phone_map`, keeping every pair a chat, contact, group, message or Signal session names.

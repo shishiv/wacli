@@ -103,8 +103,9 @@ match. The global --timeout bounds the wait; the command fails when it expires.`
 				}
 			}
 
-			// Poll through fresh read-only handles: a store opened while no writer
-			// had it open is immutable to SQLite and would never show new rows.
+			// Poll through fresh read-only handles: a handle opened in immutable
+			// mode, the fallback for a store directory this process cannot
+			// write, would never show new rows.
 			dbPath := filepath.Join(a.StoreDir(), "wacli.db")
 			openDB := func() (*store.DB, error) { return store.OpenReadOnly(dbPath) }
 			msgs, err := waitForMessages(ctx, openDB, q, pollInterval)
