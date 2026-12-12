@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Session: read-only reads of `session.db` (`auth status`, `doctor` and the phone/LID lookups of `--read-only` commands, and `contacts prune-lid-map`) use SQLite locking. whatsmeow keeps `session.db` in rollback-journal mode, which leaves no sidecar between writes, so these reads were immutable even while `sync --follow` wrote; a write that landed mid-read made them fail with `database disk image is malformed`. A write now waits for the read to finish. Immutable mode remains only for a closed WAL database in a directory the reader cannot write.
+
 - Store: read-only opens of `wacli.db` use SQLite locking even when no writer has the store open. They still never write `wacli.db`, but they may create an empty `-wal` and a `-shm`, which the next writer removes. A writer that opens the store mid-read no longer makes the reader fail with `database disk image is malformed`, and a writer in the same process as a read-only handle no longer fails with `attempt to write a readonly database`. Immutable mode remains only for a closed store in a directory the reader cannot write.
 
 - Store: read-only opens (`messages wait`, `doctor`, `--read-only` commands) no longer fail with `unable to open database file` when the last writer closes the store during the open.

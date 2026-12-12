@@ -28,34 +28,15 @@ func openReadOnlySessionResolver(path string) (*readOnlySessionResolver, error) 
 	if _, err := os.Stat(path); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite3", readOnlySessionURI(path))
+	db, err := sqliteutil.OpenReadOnly(path, sessionSQLiteParams)
 	if err != nil {
-		return nil, fmt.Errorf("open session sqlite: %w", err)
-	}
-	var n int
-	if err := db.QueryRow("SELECT count(*) FROM sqlite_master").Scan(&n); err != nil {
-		_ = db.Close()
 		return nil, fmt.Errorf("open read-only session sqlite: %w", err)
 	}
 	return &readOnlySessionResolver{db: db}, nil
 }
 
-func readOnlySessionURI(path string) string {
-	params := "_foreign_keys=on&_busy_timeout=5000&mode=ro&_query_only=1&readonly_shm=1"
-	if !sessionSQLiteSidecarsExist(path) {
-		params += "&immutable=1"
-	}
-	return sqliteutil.FileURI(path, params)
-}
-
-func sessionSQLiteSidecarsExist(path string) bool {
-	for _, suffix := range []string{"-journal", "-wal", "-shm"} {
-		if _, err := os.Stat(path + suffix); err == nil {
-			return true
-		}
-	}
-	return false
-}
+// sessionSQLiteParams are the connection parameters of every session.db read.
+const sessionSQLiteParams = "_busy_timeout=5000"
 
 func (r *readOnlySessionResolver) Close() error {
 	if r == nil || r.db == nil {

@@ -49,9 +49,9 @@ func (a *App) UnreferencedLIDPairs(ctx context.Context) ([]store.LIDPhoneMapping
 	}
 	sessionPath := filepath.Join(a.opts.StoreDir, "session.db")
 	if _, err := os.Stat(sessionPath); err == nil {
-		db, err := sql.Open("sqlite3", readOnlySessionURI(sessionPath))
+		db, err := sqliteutil.OpenReadOnly(sessionPath, sessionSQLiteParams)
 		if err != nil {
-			return nil, fmt.Errorf("open session sqlite: %w", err)
+			return nil, fmt.Errorf("open read-only session sqlite: %w", err)
 		}
 		defer db.Close()
 		var sessionPairs []store.LIDPhoneMapping

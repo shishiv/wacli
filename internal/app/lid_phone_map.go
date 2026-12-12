@@ -41,8 +41,7 @@ func (a *App) refreshLIDPhoneMapOrWarn(ctx context.Context) {
 }
 
 // readSessionLIDMappings reads whatsmeow_lid_map, plus this account's own
-// LID from whatsmeow_device, through a separate read-only connection. It does
-// not use immutable mode: whatsmeow may be writing the file meanwhile.
+// LID from whatsmeow_device, through a separate read-only connection.
 func readSessionLIDMappings(ctx context.Context, path string) ([]store.LIDPhoneMapping, error) {
 	if _, err := os.Stat(path); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -50,9 +49,9 @@ func readSessionLIDMappings(ctx context.Context, path string) ([]store.LIDPhoneM
 		}
 		return nil, err
 	}
-	db, err := sql.Open("sqlite3", sqliteutil.FileURI(path, "_busy_timeout=5000&mode=ro&_query_only=1"))
+	db, err := sqliteutil.OpenReadOnly(path, sessionSQLiteParams)
 	if err != nil {
-		return nil, fmt.Errorf("open session sqlite: %w", err)
+		return nil, fmt.Errorf("open read-only session sqlite: %w", err)
 	}
 	defer db.Close()
 
